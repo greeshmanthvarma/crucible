@@ -6,6 +6,7 @@ import pytest
 from crucible.engine import coding_behavior
 from crucible.engine.fake_gateway import FakeModelGateway
 from crucible.engine.run_engine import RunEngine
+from crucible.storage.database import Database
 from tests.integration.engine.conftest import FixedClock, queued_run, uow_factory
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "coding_behavior_baseline.json"
@@ -181,3 +182,70 @@ async def test_empty_guidance_preserves_tool_recovery_trajectory(database, tmp_p
     actual = json.loads(raw)
     expected = FIXTURE.with_name("coding_behavior_recovery.json")
     assert actual == json.loads(expected.read_text())
+
+
+@pytest.mark.parametrize("exit_code", [1, 0])
+async def test_verification_uses_structured_exit_status(
+    database: Database, tmp_path: Path, exit_code: int
+) -> None:
+    from collections.abc import AsyncIterator
+    from uuid import UUID
+
+    from crucible.engine.gateway import (
+        CompleteToolCall,
+        ModelStop,
+        ModelStopReason,
+        ModelStreamItem,
+        ModelToolDefinition,
+        PreparedModelRequest,
+    )
+    from crucible.tools.command import ExecuteCommandArguments
+    from crucible.tools.definitions import ToolArguments, ToolContext, ToolOutcome
+    from crucible.tools.dispatcher import ToolDispatcher
+    from crucible.tools.registry import default_registry
+
+    class Command:
+        parallel_safe = False
+        argument_model: type[ToolArguments] = ExecuteCommandArguments
+        definition = ModelToolDefinition("execute_command", "Run a check", {})
+
+        async def invoke(self, context: ToolContext, arguments: object) -> ToolOutcome:
+            # The display text disagrees with the structured status.
+            return ToolOutcome({"exit_code": exit_code}, f"exit_code={1 - exit_code}")
+
+    class CheckGateway:
+        def __init__(self) -> None:
+            self.requests: list[PreparedModelRequest] = []
+
+        async def stream(
+            self, request: PreparedModelRequest
+        ) -> AsyncIterator[ModelStreamItem]:
+            self.requests.append(request)
+            calls: tuple[tuple[str, dict[str, object]], ...] = (
+                ("write_file", {"path": "fix.py", "content": "fixed = True\n"}),
+                ("execute_command", {"executable": "python", "reason": "Run check"}),
+            )
+            index = len(self.requests) - 1
+            if index < len(calls):
+                name, arguments = calls[index]
+                yield CompleteToolCall(UUID(int=index + 1), name, arguments)
+                yield ModelStop(ModelStopReason.TOOL_CALLS)
+            else:
+                yield ModelStop(ModelStopReason.COMPLETE)
+
+    submitted = await queued_run(database, tmp_path)
+    factory = uow_factory(database)
+    gateway = CheckGateway()
+    await RunEngine(
+        factory,
+        FixedClock(),
+        gateway,
+        dispatcher=ToolDispatcher(default_registry(Command()), factory, FixedClock()),
+    ).execute(submitted.run_id)
+    _, after_edit, after_check = [
+        "\n".join(p.text_content or "" for m in request.messages for p in m.parts)
+        for request in gateway.requests
+    ]
+    assert "You edited code but have not run it since." in after_edit
+    assert "You edited code but have not run it since." not in after_check
+    assert ("Your last check failed after the edit." in after_check) == (exit_code != 0)

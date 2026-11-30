@@ -6,6 +6,7 @@ from uuid import UUID
 
 from crucible.application.ports import EventNotifier, UnitOfWork
 from crucible.application.validation_service import ValidationService
+from crucible.context.invariants import command_result_failed
 from crucible.context.manager import (
     CodingBehaviorInvalid,
     ContextLimitExceeded,
@@ -24,9 +25,14 @@ from crucible.domain.events import EventType
 from crucible.domain.ids import new_id
 from crucible.domain.run import Run
 from crucible.domain.steps import Step
+from crucible.domain.tools import ToolResultStatus
 from crucible.domain.validation import CompletionProposal, ValidationStatus
 from crucible.engine.active_time import ActiveTimeBudget
-from crucible.engine.coding_behavior import BehaviorObservation, ToolObservation
+from crucible.engine.coding_behavior import (
+    MUTATION_TOOLS,
+    BehaviorObservation,
+    ToolObservation,
+)
 from crucible.engine.gateway import (
     CompleteToolCall,
     ModelError,
@@ -224,19 +230,34 @@ class RunEngine:
 
         async with self._unit_of_work() as uow:
             observations = []
+            mutated = False
+            last_command_succeeded: bool | None = None
             for prior_step in await uow.steps.list_for_run(run.id):
                 names = {
                     c.id: c.name
                     for c in await uow.tool_calls.list_for_step(prior_step.id)
                 }
                 for result in await uow.tool_results.list_for_step(prior_step.id):
+                    name = names.get(result.tool_call_id, "unknown")
                     observations.append(
                         ToolObservation(
-                            names.get(result.tool_call_id, "unknown"),
+                            name,
                             result.status.value,
                             result.error_code,
                         )
                     )
+                    if (
+                        name in MUTATION_TOOLS
+                        and result.status is ToolResultStatus.SUCCEEDED
+                    ):
+                        mutated = True
+                        last_command_succeeded = None
+                    elif (
+                        mutated
+                        and name == "execute_command"
+                        and "exit_code" in result.result
+                    ):
+                        last_command_succeeded = not command_result_failed(result)
             completion_proposed = bool(
                 await uow.validation_attempts.list_for_run(run.id)
             )
@@ -248,6 +269,9 @@ class RunEngine:
             active_time.remaining_seconds,
             tuple(observations[-8:]),
             completion_proposed,
+            mutated=mutated,
+            command_since_last_mutation=last_command_succeeded is not None,
+            last_command_succeeded=last_command_succeeded,
         )
         if step_policy is None:
             prepared = await self._context_manager.prepare(

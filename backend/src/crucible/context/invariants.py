@@ -38,6 +38,11 @@ class SimpleTokenEstimator:
         return max(1, (characters + 3) // 4)
 
 
+def command_result_failed(result: ToolResult) -> bool:
+    exit_code = result.result.get("exit_code")
+    return bool(result.error_code) or (type(exit_code) is int and exit_code != 0)
+
+
 def model_part(
     part: MessagePart,
     calls: Mapping[ToolCallId, ToolCall],
@@ -49,7 +54,6 @@ def model_part(
     )
     if call is None and result is not None:
         call = calls.get(result.tool_call_id)
-    exit_code = result.result.get("exit_code") if result is not None else None
     return ModelPart(
         part.kind.value,
         part.text_content or part.reasoning_content,
@@ -62,7 +66,7 @@ def model_part(
             call is not None
             and call.name == "execute_command"
             and result is not None
-            and (bool(result.error_code) or (type(exit_code) is int and exit_code != 0))
+            and command_result_failed(result)
         ),
         provider_correlation_id=(
             call.provider_correlation_id if call is not None else None
