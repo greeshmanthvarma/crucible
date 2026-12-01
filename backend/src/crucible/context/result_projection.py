@@ -35,11 +35,6 @@ def request_allowance(observation: BehaviorObservation) -> int:
     return observation.remaining_model_tokens // (observation.remaining_steps + 1)
 
 
-def mask_older_results(messages: tuple[ModelMessage, ...]) -> tuple[ModelMessage, ...]:
-    masked, _, _ = _mask_older_results(messages)
-    return masked
-
-
 def _mask_older_results(
     messages: tuple[ModelMessage, ...],
 ) -> tuple[tuple[ModelMessage, ...], set[ToolCallId], dict[ToolCallId, str]]:

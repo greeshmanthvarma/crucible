@@ -82,11 +82,6 @@ class RepositoryTargetResponse(ApiModel):
     clean: bool
 
 
-class ErrorResponse(ApiModel):
-    code: str
-    detail: str
-
-
 class CreateTaskRequest(ApiModel):
     source_ref: str = "HEAD"
 

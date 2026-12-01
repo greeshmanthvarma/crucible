@@ -102,24 +102,6 @@ def claim_run_mutation(
     )
 
 
-def completed_message_mutation(
-    run: Run, message: Message, now: datetime
-) -> JournalMutation:
-    async def apply(uow: UnitOfWork) -> None:
-        await uow.messages.add(message)
-        await uow.runs.update(run.complete(now=now))
-
-    return JournalMutation(
-        task_id=run.task_id,
-        run_id=run.id,
-        apply=apply,
-        events=(
-            EventSpec(EventType.MESSAGE_COMPLETED, {"message_id": str(message.id)}),
-            EventSpec(EventType.RUN_COMPLETED),
-        ),
-    )
-
-
 def message_completed_mutation(run: Run, message: Message) -> JournalMutation:
     async def apply(uow: UnitOfWork) -> None:
         await uow.messages.add(message)

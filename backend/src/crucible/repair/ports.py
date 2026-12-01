@@ -1,11 +1,9 @@
 """Host-only repair effects. Role models never choose authority or credentials."""
 
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
-from crucible.domain.repair import RepairAcceptance
 from crucible.repair.identity import RuntimeIdentity
 
 
@@ -24,12 +22,6 @@ class WorktreeIdentity:
 
 
 @dataclass(frozen=True)
-class FrozenSource:
-    path: Path
-    digest: str
-
-
-@dataclass(frozen=True)
 class PRIdentity:
     number: int
     url: str
@@ -43,16 +35,6 @@ class RepairAdmissionGitPort(Protocol):
     async def create_worktree(
         self, repair_id: UUID, baseline_commit: str
     ) -> WorktreeIdentity: ...
-
-
-class RepairGitPort(RepairAdmissionGitPort, Protocol):
-    async def snapshot(self, path: Path) -> FrozenSource: ...
-    async def archive_unaccepted(self, path: Path, expected_parent: str) -> UUID: ...
-    async def restore_owned_changes(
-        self, path: Path, patch_artifact_id: UUID, expected_parent: str
-    ) -> None: ...
-    async def accept(self, intent: RepairAcceptance) -> str: ...
-    async def reconcile_acceptance(self, intent: RepairAcceptance) -> str | None: ...
 
 
 class RepairAdmissionGitHubPort(Protocol):
